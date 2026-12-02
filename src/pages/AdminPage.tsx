@@ -10,7 +10,15 @@ import {
   updateFollowupStatus,
 } from '../lib/api'
 import { exportCSV, exportExcel } from '../lib/excel'
-import { BATCHES, findOptionLabels, getQuestion } from '../data/survey'
+import {
+  BATCHES,
+  CAMP_BATCHES,
+  LEGACY_BATCHES,
+  batchLabel,
+  buildSurveyLink,
+  findOptionLabels,
+  getQuestion,
+} from '../data/survey'
 import type { SurveyRecord } from '../types'
 import { FOLLOWUP_STATUS_LABEL } from '../types'
 import { ResponseDetail } from '../components/ResponseDetail'
@@ -99,6 +107,10 @@ export default function AdminPage() {
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [showBatchManager, setShowBatchManager] = useState(false)
+  const [batchCounts, setBatchCounts] = useState<Record<string, number> | null>(null)
+  const [batchCountsLoading, setBatchCountsLoading] = useState(false)
+  const [copiedBatch, setCopiedBatch] = useState('')
 
   const showNotice = useCallback((type: 'ok' | 'err', text: string) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
@@ -119,6 +131,73 @@ export default function AdminPage() {
   }, [])
 
   const refresh = useCallback(() => refreshProject(projectId, surveyType), [projectId, surveyType, refreshProject])
+
+  // 梯次管理：開啟時讀取 7 日營全部資料，計算各梯次填寫數（與目前分頁的篩選無關）
+  useEffect(() => {
+    if (!showBatchManager) return
+    let alive = true
+    const allBatchIds = [...LEGACY_BATCHES, ...CAMP_BATCHES.map((b) => b.id)]
+    fetchResponses(ORIGINAL_PROJECT_ID)
+      .then((list) => {
+        if (!alive) return
+        const counts: Record<string, number> = {}
+        for (const id of allBatchIds) counts[id] = 0
+        for (const r of list) counts[r.batch] = (counts[r.batch] ?? 0) + 1
+        setBatchCounts(counts)
+      })
+      .catch(() => {
+        if (alive) setBatchCounts(null)
+      })
+      .finally(() => {
+        if (alive) setBatchCountsLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [showBatchManager])
+
+  const toggleBatchManager = useCallback(() => {
+    const next = !showBatchManager
+    setShowBatchManager(next)
+    if (next) setBatchCountsLoading(true)
+  }, [showBatchManager])
+
+  const handleCopyBatchLink = useCallback(
+    async (batchId: string) => {
+      const link = buildSurveyLink(batchId)
+      try {
+        await navigator.clipboard.writeText(link)
+      } catch {
+        const ta = document.createElement('textarea')
+        ta.value = link
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+      setCopiedBatch(batchId)
+      showNotice('ok', `已複製「${batchLabel(batchId)}」的專屬問卷連結。`)
+    },
+    [showNotice],
+  )
+
+  const handleFilterByBatch = useCallback(
+    (batchId: string) => {
+      setProjectId(ORIGINAL_PROJECT_ID)
+      setSurveyType('start')
+      setBatchFilter(batchId)
+      setLeadFilter('all')
+      setStatusFilter('all')
+      setSearch('')
+      setDetail(null)
+      setShowBatchManager(false)
+      setLoading(true)
+      refreshProject(ORIGINAL_PROJECT_ID, 'start').finally(() => setLoading(false))
+    },
+    [refreshProject],
+  )
 
   useEffect(() => {
     let alive = true
@@ -338,6 +417,13 @@ export default function AdminPage() {
             )}
           </div>
           <div className="admin-actions">
+            <button
+              className={`btn btn--sm ${showBatchManager ? 'btn--primary' : 'btn--ghost'}`}
+              onClick={toggleBatchManager}
+              aria-pressed={showBatchManager}
+            >
+              📋 梯次管理
+            </button>
             <button className="btn btn--ghost btn--sm" onClick={refresh}>
               ⟳ 重新整理
             </button>
@@ -370,6 +456,80 @@ export default function AdminPage() {
           ))}
         </div>
 
+        {/* 梯次管理 */}
+        {showBatchManager && (
+          <div className="batch-manager" role="region" aria-label="梯次管理">
+            <div className="batch-manager-head">
+              <h3>📋 梯次管理</h3>
+              <button className="btn btn--ghost btn--sm" onClick={() => setShowBatchManager(false)}>
+                收合
+              </button>
+            </div>
+            <p className="batch-manager-tip">
+              以下為各梯次專屬問卷連結，可直接發送給該梯次的家長。家長開啟後系統會自動辨識梯次，
+              不需自行選擇；送出的資料會記錄在「梯次」欄位，於下方篩選器切換即可分梯次查詢與匯出。
+            </p>
+            <div className="table-wrap">
+              <table className="responses batch-table">
+                <thead>
+                  <tr>
+                    <th style={{ cursor: 'default' }}>梯次名稱</th>
+                    <th style={{ cursor: 'default' }}>開營日期</th>
+                    <th style={{ cursor: 'default' }}>結營日期</th>
+                    <th style={{ cursor: 'default' }}>填寫數</th>
+                    <th style={{ cursor: 'default' }}>專屬問卷連結</th>
+                    <th style={{ cursor: 'default' }}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {CAMP_BATCHES.map((b) => (
+                    <tr key={b.id}>
+                      <td>
+                        <strong>{b.name}</strong>
+                        <div className="batch-id">{b.id}</div>
+                      </td>
+                      <td>{b.startDate}</td>
+                      <td>{b.endDate}</td>
+                      <td>
+                        <span className="status-chip status-wait">
+                          {batchCountsLoading ? '…' : (batchCounts?.[b.id] ?? 0)} 筆
+                        </span>
+                      </td>
+                      <td className="batch-link-cell">
+                        <code>{buildSurveyLink(b.id)}</code>
+                      </td>
+                      <td>
+                        <div className="batch-actions">
+                          <button
+                            className="btn btn--primary btn--sm"
+                            onClick={() => handleCopyBatchLink(b.id)}
+                          >
+                            {copiedBatch === b.id ? '已複製 ✓' : '複製連結'}
+                          </button>
+                          <button
+                            className="btn btn--ghost btn--sm"
+                            onClick={() => handleFilterByBatch(b.id)}
+                          >
+                            查看資料
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="batch-legacy">
+              既有梯次（仍可於「梯次」篩選器查詢與匯出）：
+              {LEGACY_BATCHES.map((id) => (
+                <span key={id} className="status-chip status-wait">
+                  {id}：{batchCountsLoading ? '…' : (batchCounts?.[id] ?? 0)} 筆
+                </span>
+              ))}
+            </p>
+          </div>
+        )}
+
         {/* 工具列 */}
         <div className="admin-tools">
           <div className="admin-tool-row">
@@ -387,7 +547,11 @@ export default function AdminPage() {
             >
               {batches.map((b) => (
                 <option key={b} value={b}>
-                  {b === 'all' ? '全部梯次' : `梯次 ${b}`}
+                  {b === 'all'
+                    ? '全部梯次'
+                    : batchLabel(b) === b
+                      ? `梯次 ${b}`
+                      : `${batchLabel(b)}（${b}）`}
                 </option>
               ))}
             </select>
@@ -491,7 +655,8 @@ export default function AdminPage() {
                           : findOptionLabels('q4', r.q4_assistance ?? [])}
                       </td>
                       <td>
-                        <span className="status-chip status-wait">{r.batch}</span>
+                        <span className="status-chip status-wait">{batchLabel(r.batch)}</span>
+                        {batchLabel(r.batch) !== r.batch && <div className="batch-id">{r.batch}</div>}
                       </td>
                       <td>
                         <LeadChip status={r.lead_status || ''} />

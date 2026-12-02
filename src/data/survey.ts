@@ -4,11 +4,53 @@ export const CAMPAIGN = '7day_english_camp'
 
 export const DEFAULT_BATCH = '2026-10-06'
 
-export const BATCHES = ['2026-10-06', '2026-10-20', '2026-11-10']
+/** 早期已發送過的舊梯次（保留，僅供篩選與匯出） */
+export const LEGACY_BATCHES = ['2026-10-06', '2026-10-20', '2026-11-10']
+
+export interface CampBatch {
+  /** 梯次識別碼：會寫入資料庫 batch 欄位 */
+  id: string
+  name: string
+  startDate: string
+  endDate: string
+}
+
+/** 新建立的 5 個梯次：各有專屬問卷連結 */
+export const CAMP_BATCHES: CampBatch[] = [
+  { id: '2026-12-08', name: '十二月第一梯次', startDate: '2026/12/08（二）', endDate: '2026/12/14（一）' },
+  { id: '2026-12-22', name: '十二月第二梯次', startDate: '2026/12/22（二）', endDate: '2026/12/28（一）' },
+  { id: '2027-01-05', name: '一月第一梯次', startDate: '2027/01/05（二）', endDate: '2027/01/11（一）' },
+  { id: '2027-01-19', name: '一月第二梯次', startDate: '2027/01/19（二）', endDate: '2027/01/25（一）' },
+  { id: '2027-02-16', name: '二月梯次', startDate: '2027/02/16（二）', endDate: '2027/02/22（一）' },
+]
+
+/** 全部已知梯次（舊梯次在前、新梯次在後） */
+export const BATCHES = [...LEGACY_BATCHES, ...CAMP_BATCHES.map((b) => b.id)]
+
+/** 梯次識別碼 → 名稱（查無資料時回傳原識別碼） */
+export function batchLabel(batchId: string): string {
+  return CAMP_BATCHES.find((b) => b.id === batchId)?.name ?? batchId
+}
+
+/**
+ * 產生可直接發送給家長的梯次專屬問卷連結。
+ * 網址結構沿用現有 HashRouter：`#/?project=...&batch=...`
+ */
+export function buildSurveyLink(batchId: string): string {
+  const base =
+    typeof window !== 'undefined' && window.location.origin
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://staurosleeace.github.io/ienglish-survey/'
+  return `${base}#/?project=${CAMPAIGN}&batch=${batchId}`
+}
 
 export function normalizeBatch(raw: string | null | undefined): string {
   const value = (raw ?? '').trim()
   if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  // 相容 ?batch=20261208 這類 8 碼日期寫法，統一存成 YYYY-MM-DD
+  if (/^\d{8}$/.test(value)) {
+    return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`
+  }
   return DEFAULT_BATCH
 }
 

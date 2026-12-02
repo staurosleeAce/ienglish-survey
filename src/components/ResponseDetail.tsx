@@ -1,4 +1,4 @@
-import { findOptionLabels } from '../data/survey'
+import { batchLabel, findOptionLabels } from '../data/survey'
 import { SUPER_PROJECT_ID } from '../data/projects'
 import { followupPriority } from '../lib/api'
 import type { SurveyRecord } from '../types'
@@ -47,7 +47,10 @@ export function ResponseDetail({
             }`}>
               {record.lead_status || '—'}
             </span>
-            <span className="status-chip status-wait">梯次 {record.batch}</span>
+            <span className="status-chip status-wait">
+              梯次 {batchLabel(record.batch)}
+              {batchLabel(record.batch) !== record.batch ? `（${record.batch}）` : ''}
+            </span>
             <span className="status-chip status-wait">來源：{record.source || 'line'}</span>
           </div>
 
